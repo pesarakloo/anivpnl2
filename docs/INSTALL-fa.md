@@ -26,7 +26,7 @@
 روی یک VPS **تازه Ubuntu 24.04 LTS** با دسترسی sudo/root، دستور زیر را اجرا کنید. نصب‌کننده با پیام‌های انگلیسی IP عمومی یا دامنه را می‌پرسد و پس از تأیید شما سورس پروژه را دریافت و تمام پیش‌نیازها و سرویس‌ها را نصب می‌کند.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/pesarakloo/anivpnl2/main/setup.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/pesarakloo/anivpnl2/main/setup-en.sh | sudo bash
 ```
 
 اگر curl نصب نیست ابتدا با `sudo apt-get update && sudo apt-get install -y curl ca-certificates` آن را نصب کنید.
@@ -34,12 +34,12 @@ curl -fsSL https://raw.githubusercontent.com/pesarakloo/anivpnl2/main/setup.sh |
 **نصب بدون پرسش (با تأیید صریح سرور تازه):**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/pesarakloo/anivpnl2/main/setup.sh | sudo bash -s -- --host YOUR_PUBLIC_IP --fresh-server
+curl -fsSL https://raw.githubusercontent.com/pesarakloo/anivpnl2/main/setup-en.sh | sudo bash -s -- --host YOUR_PUBLIC_IP --fresh-server
 ```
 
 به جای `YOUR_PUBLIC_IP` آدرس عمومی IPv4 یا نام دامنه متصل به سرور را وارد کنید. پورت HTTPS پیش‌فرض 8443 است. برای مثال، می‌توانید `--port 8443` یا در صورت نیاز `--wan eth0` را به انتهای دستور اضافه کنید.
 
-نصب‌کننده از شاخه main پروژه دریافت می‌شود. اجرای اسکریپت از اینترنت با دسترسی root فقط روی سرور اختصاصی و پس از بررسی سورس [setup.sh](../setup.sh) و [install.sh](../install.sh) و تهیه Snapshot توصیه می‌شود.
+نصب‌کننده از شاخه main پروژه دریافت می‌شود. اجرای اسکریپت از اینترنت با دسترسی root فقط روی سرور اختصاصی و پس از بررسی سورس [setup-en.sh](../setup-en.sh) و [install.sh](../install.sh) و تهیه Snapshot توصیه می‌شود.
 
 ### نصب دستی (برای بررسی سورس قبل از اجرا)
 
@@ -132,7 +132,7 @@ Backup فقط PostgreSQL را شامل می‌شود. فایل‌های /etc/ani
 - [ ] تست بازیابی Backup و تمدید TLS؛ سپس آزمون بار هم‌زمان در مقیاس مشتریان واقعی.
 
 ## ساختار فایل‌ها
-- setup.sh: راه‌انداز تک‌دستوری از GitHub
+- setup-en.sh: راه‌انداز تک‌دستوری انگلیسی از GitHub
 - install.sh: نصب‌کننده native Ubuntu 24.04
 - app/main.py: REST API
 - app/schema.sql: مدل PostgreSQL و viewهای RADIUS

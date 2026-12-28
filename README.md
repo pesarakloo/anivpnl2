@@ -7,7 +7,7 @@
 روی یک سرور تازه و اختصاصی Ubuntu 24.04 LTS، دستور زیر را اجرا کنید. تمام مراحل نصب به‌صورت خودکار و با پیام‌های انگلیسی انجام می‌شوند.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/pesarakloo/anivpnl2/main/setup.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/pesarakloo/anivpnl2/main/setup-en.sh | sudo bash
 ```
 
 [راهنمای کامل فارسی و عیب‌یابی](docs/INSTALL-fa.md)
