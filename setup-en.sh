@@ -19,12 +19,14 @@ Optional arguments:
   --wan eth0
   --tls-cert /absolute/fullchain.pem --tls-key /absolute/privkey.pem
   --legacy-dh2     legacy client compatibility testing only (not recommended)
+  --resume         Continue an interrupted installation from the RADIUS checkpoint
   --help
 HELP
 }
 args=("$@")
 has_host=0
 has_confirmation=0
+resume=0
 for ((i=0;i<${#args[@]};i++)); do
   case "${args[i]}" in
     --help|-h) usage; exit 0 ;;
@@ -38,6 +40,7 @@ for ((i=0;i<${#args[@]};i++)); do
       ;;
     --legacy-dh2) ;;
     --fresh-server) has_confirmation=1 ;;
+    --resume) resume=1 ;;
     *) printf 'Unknown option: %s\n' "${args[i]}" >&2; usage; exit 2 ;;
   esac
 done
@@ -46,12 +49,12 @@ done
 # shellcheck source=/dev/null
 source /etc/os-release
 [[ ${ID:-} == ubuntu && ${VERSION_ID:-} == 24.04 ]] || { echo 'Only Ubuntu 24.04 LTS is supported.' >&2; exit 1; }
-if [[ -e /opt/anivpn || -e /etc/anivpn ]]; then
+if (( ! resume )) && [[ -e /opt/anivpn || -e /etc/anivpn ]]; then
   echo 'An existing or incomplete Ani VPN installation was found. Inspect it before continuing.' >&2
   exit 1
 fi
 printf '\nAni VPN - English Automated Installer (EN)\nUbuntu 24.04 LTS | L2TP/IPsec\n\n'
-if (( ! has_host )); then
+if (( ! has_host && ! resume )); then
   if ! read -r -p 'Enter the public IPv4 address or VPN domain: ' host </dev/tty; then
     echo 'No IP address or domain provided. Use the --host option.' >&2
     exit 2
@@ -59,7 +62,7 @@ if (( ! has_host )); then
   [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ ]] || { echo 'Invalid IP address or domain.' >&2; exit 2; }
   args+=(--host "$host")
 fi
-if (( ! has_confirmation )); then
+if (( ! has_confirmation && ! resume )); then
   printf 'This installer is for a fresh, dedicated server only. It modifies VPN, database, and network settings.\n'
   if ! read -r -p 'Have you taken a server snapshot and approved these changes? Type YES to continue: ' answer </dev/tty || [[ "$answer" != YES ]]; then
     echo 'Installation cancelled.'

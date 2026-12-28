@@ -99,6 +99,16 @@ sudo bash install.sh --host vpn.example.com --fresh-server --tls-cert /path/full
 L2TP/IPsec با PSK مشترک، IKEv1 و MS-CHAPv2 یک گزینه قدیمی سازگاری است؛ PSK را محرمانه نگه دارید. برای امنیت و سازگاری بیشتر در آینده IKEv2 مبتنی بر گواهی یا WireGuard را در نظر بگیرید. به‌صورت پیش‌فرض DH Group14 (MODP2048) و AES فعال هستند. برخی نسخه‌های Windows به تنظیمات قدیمی نیاز دارند؛ گزینه اختیاری `--legacy-dh2` فقط برای آزمون سازگاری با DH2 قدیمی است و توصیه پیش‌فرض نیست. Android 12+ عموماً L2TP را در کلاینت داخلی ندارد؛ باید پشتیبانی کلاینت را بررسی کنید. چند کلاینت Windows پشت NAT یکسان ممکن است به علت محدودیت IPsec transport دچار مشکل شوند. عیب‌یابی در شبکه واقعی لازم است.
 زمان قطع پس از انقضا یا تمام شدن حجم دوره‌ای است و ممکن است چند ثانیه مصرف مازاد ثبت شود؛ این سیستم حجم را به‌صورت بایت‌دقیق/خطای صفر تضمین نمی‌کند. سرعت با tc (download TBF و upload policing) اعمال می‌شود؛ jitter و افت بسته ممکن است رخ دهد.
 
+## ادامه نصب پس از خطای EAP در FreeRADIUS
+
+اگر نصب در مرحله بررسی پیکربندی FreeRADIUS با خطای `Failed to find 'Auth-Type EAP' section` متوقف شد، نصب را از ابتدا اجرا نکنید. برای ادامه از همان مرحله (بدون ایجاد مجدد دیتابیس، رمز مدیر و PSK)، دستور زیر را روی همان سرور با دسترسی root اجرا کنید:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/pesarakloo/anivpnl2/main/install.sh -o /root/anivpn-resume.sh && sudo bash /root/anivpn-resume.sh --resume
+```
+
+این حالت فقط زمانی اجرا می‌شود که فایل‌های مرحله قبلی، پیکربندی اختصاصی Ani VPN و پایگاه داده موجود باشند. ماژول پیش‌فرض EAP که در این پیکربندی استفاده نمی‌شود به خارج از mods-enabled منتقل و سپس FreeRADIUS بررسی می‌شود. در صورت خطای دیگری، آخرین خطوط خروجی را برای عیب‌یابی بررسی کنید. اگر نصب از قبل کامل شده یا سرویس‌های پنل فعال‌اند، حالت ادامه نصب متوقف می‌شود.
+
 ## بررسی وضعیت و خطا
 ```bash
 sudo systemctl status anivpn-api anivpn-agent anivpn-firewall freeradius xl2tpd strongswan-starter postgresql nginx --no-pager

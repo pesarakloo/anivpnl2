@@ -7,19 +7,23 @@ cd "$(dirname "$(readlink -f "$0")")"
 [[ $EUID -eq 0 ]] || { echo "Run with sudo."; exit 1; }
 source /etc/os-release
 [[ $ID == ubuntu && $VERSION_ID == 24.04 ]] || { echo "Ubuntu 24.04 required."; exit 1; }
-HOST=""; PORT=8443; WAN=""; CERT=""; KEY=""; LEGACY=0; CONFIRM=0
+HOST=""; PORT=8443; WAN=""; CERT=""; KEY=""; LEGACY=0; CONFIRM=0; RESUME=0; PORT_SET=0
 while (($#)); do
  case "$1" in
   --host) HOST="$2"; shift 2;;
-  --port) PORT="$2"; shift 2;;
+  --port) PORT="$2"; PORT_SET=1; shift 2;;
   --wan) WAN="$2"; shift 2;;
   --tls-cert) CERT="$2"; shift 2;;
   --tls-key) KEY="$2"; shift 2;;
   --legacy-dh2) LEGACY=1; shift;;
   --fresh-server) CONFIRM=1; shift;;
+  --resume) RESUME=1; shift;;
   *) echo "Unknown option: $1"; exit 1;;
  esac
 done
+trap 'echo "Installation stopped at line $LINENO. Inspect journal and /etc/anivpn; do not blindly rerun." >&2' ERR
+export DEBIAN_FRONTEND=noninteractive
+if (( ! RESUME )); then
 [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ && "$PORT" =~ ^[0-9]{2,5}$ && "$PORT" -ge 1024 && "$PORT" -le 65535 ]] || { echo "Usage: sudo bash install.sh --host VPN_IP_OR_DNS --fresh-server [--port 8443]"; exit 1; }
 [[ "$CONFIRM" == 1 ]] || { echo "Confirm dedicated fresh host with --fresh-server (VPN/firewall settings will be modified)."; exit 1; }
 [[ ! -e /opt/anivpn && ! -e /etc/anivpn ]] || { echo "Existing/partial Ani VPN install: stop and inspect before continuing."; exit 1; }
@@ -30,8 +34,6 @@ for pkg in strongswan-starter xl2tpd freeradius nginx postgresql; do
  if dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null | grep -qx installed; then echo "$pkg is installed. Use a fresh dedicated host."; exit 1; fi
 done
 if ss -H -ltn | awk '{print $4}' | grep -qE ":$PORT$"; then echo "Panel port is already in use"; exit 1; fi
-trap 'echo "Installation stopped at line $LINENO. Inspect journal and /etc/anivpn; do not blindly rerun." >&2' ERR
-export DEBIAN_FRONTEND=noninteractive
 printf '\n[1/6] Installing system packages...\n'
 apt-get update
 apt-get install -y --no-install-recommends postgresql postgresql-client python3-venv python3-pip freeradius freeradius-postgresql freeradius-utils ppp xl2tpd strongswan-starter strongswan-charon libstrongswan-standard-plugins nginx curl openssl kmod iptables ipset iproute2 ca-certificates
@@ -154,6 +156,50 @@ server anivpn {
 CONF
 ln -s ../sites-available/anivpn "$R/sites-enabled/anivpn"
 chown root:freerad "$R/clients.conf" "$R/sites-available/anivpn"; chmod 640 "$R/clients.conf" "$R/sites-available/anivpn"
+else
+# Resume only an interrupted dedicated Ani VPN install whose database and RADIUS
+# configuration already exist. Never regenerate credentials or overwrite the database.
+printf '\n[Resume] Checking the existing Ani VPN installation...\n'
+[[ -z "$HOST" && -z "$WAN" && "$PORT_SET" == 0 && "$CONFIRM" == 0 ]] || {
+  echo "Resume uses the existing host, port and network settings; do not pass --host, --port, --wan or --fresh-server." >&2; exit 1;
+}
+[[ -z "$CERT" && -z "$KEY" || -f "$CERT" && -f "$KEY" ]] || { echo "Provide both TLS certificate and private key." >&2; exit 1; }
+R=/etc/freeradius/3.0
+if [[ -f /etc/anivpn/installation-complete ]] || systemctl is-active --quiet anivpn-api || systemctl is-active --quiet anivpn-agent; then
+  echo "Ani VPN is already installed or services are running. Do not use the interrupted-install recovery mode." >&2; exit 1
+fi
+for file in /etc/anivpn/app.env /etc/anivpn/gateway.env /etc/anivpn/initial-credentials "$R/clients.conf" "$R/sites-available/anivpn"; do
+  [[ -f "$file" && ! -L "$file" && "$(stat -c '%u' "$file")" == 0 ]] || { echo "Resume preflight failed: missing or unexpected $file" >&2; exit 1; }
+done
+[[ -d /etc/anivpn/freeradius-original && -x /opt/anivpn/venv/bin/python && -f /opt/anivpn/deploy/radius-dictionary && -L "$R/sites-enabled/anivpn" ]] || {
+  echo "The installation did not reach the supported FreeRADIUS recovery checkpoint." >&2; exit 1;
+}
+grep -Fq 'server anivpn {' "$R/sites-available/anivpn" || { echo "Unexpected RADIUS server configuration." >&2; exit 1; }
+grep -Fq 'client anivpn_local {' "$R/clients.conf" || { echo "Unexpected RADIUS client configuration." >&2; exit 1; }
+set -a; source /etc/anivpn/app.env; set +a
+HOST="${VPN_HOST:-}"; WAN="${VPN_WAN:-}"; PSK="${VPN_PSK:-}"
+PORT=$(awk '/^Panel: https:\/\// {n=split($2,a,":"); print a[n]; exit}' /etc/anivpn/initial-credentials)
+SECRET=$(awk '$1=="secret" && $2=="=" {print $3; exit}' "$R/clients.conf")
+[[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ && "$PORT" =~ ^[0-9]{2,5}$ && "$PORT" -ge 1024 && "$PORT" -le 65535 && "$WAN" =~ ^[a-zA-Z0-9_.:-]{1,15}$ && -d /sys/class/net/$WAN && "$PSK" =~ ^[0-9a-f]{48}$ && "$SECRET" =~ ^[0-9a-f]{64}$ && -n "${DATABASE_URL:-}" ]] || {
+  echo "Existing configuration could not be validated. No credentials were changed." >&2; exit 1;
+}
+cd /opt/anivpn
+runuser -u anivpn -- /opt/anivpn/venv/bin/python -c 'from app.db import connect; c=connect(); c.execute("SELECT 1 FROM vpn_users LIMIT 1"); c.close()'
+printf 'Existing database verified; continuing without changing credentials.\n'
+fi
+# The dedicated server uses MS-CHAPv2, not EAP. Stock EAP requires a virtual
+# server with Auth-Type EAP; leaving its enabled symlink causes instantiation to fail.
+if [[ -L "$R/mods-enabled/eap" || -f "$R/mods-enabled/eap" ]]; then
+  install -d -m 700 /etc/anivpn/freeradius-disabled
+  if [[ -e /etc/anivpn/freeradius-disabled/eap || -L /etc/anivpn/freeradius-disabled/eap ]]; then
+    echo "An EAP module backup already exists; inspect before replacing it." >&2; exit 1
+  fi
+  mv -- "$R/mods-enabled/eap" /etc/anivpn/freeradius-disabled/eap
+  printf 'Disabled unused EAP module; preserved its previous entry.\n'
+elif [[ -e "$R/mods-enabled/eap" ]]; then
+  echo "Unexpected EAP module entry. Inspect it manually." >&2; exit 1
+fi
+printf 'Checking FreeRADIUS configuration (MS-CHAPv2 only)...\n'
 freeradius -XC
 systemctl enable --now freeradius
 
@@ -180,9 +226,9 @@ radius_timeout 3
 radius_retries 2
 CONF
 printf '127.0.0.1\t%s\n' "$SECRET" > "$RC/servers"; chmod 600 "$RC/servers"
-cp -a /etc/ipsec.conf /etc/anivpn/ipsec.conf.original
-cp -a /etc/ipsec.secrets /etc/anivpn/ipsec.secrets.original
-cp -a /etc/xl2tpd/xl2tpd.conf /etc/anivpn/xl2tpd.conf.original
+[[ -e /etc/anivpn/ipsec.conf.original ]] || cp -a /etc/ipsec.conf /etc/anivpn/ipsec.conf.original
+[[ -e /etc/anivpn/ipsec.secrets.original ]] || cp -a /etc/ipsec.secrets /etc/anivpn/ipsec.secrets.original
+[[ -e /etc/anivpn/xl2tpd.conf.original ]] || cp -a /etc/xl2tpd/xl2tpd.conf /etc/anivpn/xl2tpd.conf.original
 IKE='aes256-sha256-modp2048,aes128-sha256-modp2048,aes256-sha1-modp2048,aes128-sha1-modp2048'
 [[ "$LEGACY" == 1 ]] && IKE+=',aes256-sha1-modp1024,aes128-sha1-modp1024'
 cat > /etc/ipsec.conf <<CONF
@@ -362,6 +408,7 @@ systemctl daemon-reload
 systemctl enable --now anivpn-firewall anivpn-agent strongswan-starter xl2tpd anivpn-api anivpn-backup.timer nginx
 for s in anivpn-firewall anivpn-agent strongswan-starter xl2tpd anivpn-api nginx freeradius postgresql; do systemctl is-active --quiet "$s"; done
 curl --fail --silent --retry 8 --retry-connrefused http://127.0.0.1:8890/api/health || { echo 'API health failed'; exit 1; }
+touch /etc/anivpn/installation-complete; chmod 600 /etc/anivpn/installation-complete
 echo
 echo 'Installation finished. Allow TCP panel port (preferably only your management IP), UDP 500/4500 and ESP at provider firewall. Do not expose UDP 1701 without IPsec.'
 printf 'Panel URL: https://%s:%s\nUsername: admin\n' "$HOST" "$PORT"
