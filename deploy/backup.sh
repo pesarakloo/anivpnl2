@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-mkdir -p /var/backups/anivpn
+install -d -m 700 /var/backups/anivpn
+if [[ -f /etc/anivpn/portal.key ]]; then
+  if [[ ! -f /var/backups/anivpn/portal.key ]]; then install -m 600 /etc/anivpn/portal.key /var/backups/anivpn/portal.key; fi
+  cmp -s /etc/anivpn/portal.key /var/backups/anivpn/portal.key || { echo "Portal encryption key differs from backup; preserve both keys and investigate."; exit 1; }
+fi
 tmp=$(mktemp /var/backups/anivpn/.db.XXXXXX)
 trap 'rm -f "$tmp"' EXIT
 runuser -u postgres -- pg_dump --format=custom anivpn > "$tmp"

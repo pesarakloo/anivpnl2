@@ -7,7 +7,9 @@ cd "$(dirname "$(readlink -f "$0")")"
 [[ $EUID -eq 0 ]] || { echo "Run with sudo."; exit 1; }
 source /etc/os-release
 [[ $ID == ubuntu && $VERSION_ID == 24.04 ]] || { echo "Ubuntu 24.04 required."; exit 1; }
-HOST=""; PORT=8443; WAN=""; CERT=""; KEY=""; LEGACY=0; CONFIRM=0; RESUME=0; PORT_SET=0; FINISH=0
+SRC=$PWD
+source "$SRC/deploy/common.sh"
+HOST=""; PORT=8443; WAN=""; CERT=""; KEY=""; SSL_EMAIL=""; LEGACY=0; CONFIRM=0; RESUME=0; PORT_SET=0; FINISH=0
 while (($#)); do
  case "$1" in
   --host) HOST="$2"; shift 2;;
@@ -15,6 +17,7 @@ while (($#)); do
   --wan) WAN="$2"; shift 2;;
   --tls-cert) CERT="$2"; shift 2;;
   --tls-key) KEY="$2"; shift 2;;
+  --ssl-email) SSL_EMAIL="$2"; shift 2;;
   --legacy-dh2) LEGACY=1; shift;;
   --fresh-server) CONFIRM=1; shift;;
   --resume) RESUME=1; shift;;
@@ -51,17 +54,14 @@ verify_installation() {
     sleep 2
   done
   for unit in "${SERVICES[@]}"; do printf '  [OK] %s\n' "$unit"; done
-  if ! curl --fail --silent --show-error --retry 8 --retry-connrefused --connect-timeout 3 --max-time 10 http://127.0.0.1:8890/api/health; then
-    echo "API health check failed. Inspect anivpn-api.service logs." >&2
-    journalctl -u anivpn-api.service -b -n 25 --no-pager >&2 || true
-    return 1
-  fi
+  health_wait || return 1
   touch /etc/anivpn/installation-complete; chmod 600 /etc/anivpn/installation-complete
-  panel=$(awk '/^Panel: https:\/\// {print $2; exit}' /etc/anivpn/initial-credentials)
-  printf '\nInstallation finished successfully.\nPanel URL: %s\nUsername: admin\n' "$panel"
-  echo 'Initial credentials: sudo cat /etc/anivpn/initial-credentials'
-  echo 'Allow TCP panel port (preferably only your management IP), UDP 500/4500 and ESP at provider firewall. Do not expose UDP 1701 without IPsec.'
-  echo 'Test with a real VPN client before selling subscriptions. Self-signed TLS is setup-only; replace with a trusted certificate.'
+  printf '\nInstallation finished successfully.\n'
+  show_credentials
+  echo 'Run anivpn to update, restart, manage SSL, reset credentials or uninstall.'
+  echo 'Provider firewall: allow panel TCP port, UDP 500/4500 and ESP; restrict management access as appropriate.'
+  echo 'Test a real device before serving customers.'
+
 }
 if (( FINISH )); then
   [[ "$RESUME" == 0 && "$CONFIRM" == 0 && "$PORT_SET" == 0 && -z "$HOST" && -z "$WAN" && -z "$CERT" && -z "$KEY" && "$LEGACY" == 0 ]] || { echo "Use --finish by itself." >&2; exit 1; }
@@ -83,7 +83,13 @@ for pkg in strongswan-starter xl2tpd freeradius nginx postgresql; do
  if dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null | grep -qx installed; then echo "$pkg is installed. Use a fresh dedicated host."; exit 1; fi
 done
 if ss -H -ltn | awk '{print $4}' | grep -qE ":$PORT$"; then echo "Panel port is already in use"; exit 1; fi
-printf '\n[1/6] Installing system packages...\n'
+read_account
+if [[ -z "$CERT" && -z "$SSL_EMAIL" && "$HOST" == *.* && ! "$HOST" =~ ^[0-9.]+$ ]]; then
+  printf 'Trusted HTTPS requires your domain to resolve here and inbound TCP 80 to be reachable.\n'
+  read -r -p "Issue a free Let's Encrypt SSL certificate during installation? [y/N]: " want_ssl </dev/tty
+  if [[ "$want_ssl" == [yY] ]]; then read -r -p 'Certificate contact email: ' SSL_EMAIL </dev/tty; fi
+fi
+printf '\n[1/6] Installing system packages...\n' 
 apt-get update
 apt-get install -y --no-install-recommends postgresql postgresql-client python3-venv python3-pip freeradius freeradius-postgresql freeradius-utils ppp xl2tpd strongswan-starter strongswan-charon libstrongswan-standard-plugins nginx curl openssl kmod iptables ipset iproute2 ca-certificates
 systemctl stop xl2tpd strongswan-starter freeradius nginx
@@ -104,6 +110,9 @@ python3 -m venv /opt/anivpn/venv
 /opt/anivpn/venv/bin/pip install --disable-pip-version-check -r /opt/anivpn/requirements.txt
 chmod -R a+rX /opt/anivpn/venv
 install -d -m 750 -o root -g anivpn /etc/anivpn
+install -d -m 750 -o root -g anivpn /etc/anivpn/certs
+openssl rand -base64 32 | tr -- '+/' '-_' > /etc/anivpn/portal.key
+chown root:anivpn /etc/anivpn/portal.key; chmod 640 /etc/anivpn/portal.key
 DBPASS=$(openssl rand -hex 32); RADIUSPW=$(openssl rand -hex 32); SECRET=$(openssl rand -hex 24); PSK=$(openssl rand -hex 24)
 cat > /etc/anivpn/app.env <<ENV
 DATABASE_URL=postgresql://anivpn:$DBPASS@127.0.0.1/anivpn
@@ -129,14 +138,16 @@ REVOKE ALL ON DATABASE anivpn FROM PUBLIC;
 GRANT CONNECT ON DATABASE anivpn TO anivpn_radius;
 SQL
 PGPASSWORD="$DBPASS" psql -h 127.0.0.1 -U anivpn -d anivpn -v ON_ERROR_STOP=1 -f /opt/anivpn/app/schema.sql
+PGPASSWORD="$DBPASS" psql -h 127.0.0.1 -U anivpn -d anivpn -v ON_ERROR_STOP=1 -f /opt/anivpn/app/migrate.sql
 runuser -u postgres -- psql -d anivpn -v ON_ERROR_STOP=1 <<SQL
 GRANT USAGE ON SCHEMA public TO anivpn_radius;
 GRANT SELECT ON radcheck,radreply,radgroupcheck,radgroupreply,radusergroup TO anivpn_radius;
 SQL
 set -a; source /etc/anivpn/app.env; set +a
 cd /opt/anivpn
-ADMINPASS=$(runuser -u anivpn -- /opt/anivpn/venv/bin/python -m app.bootstrap)
-printf 'Panel: https://%s:%s\nUsername: admin\nPassword: %s\nVPN PSK: %s\n' "$HOST" "$PORT" "$ADMINPASS" "$PSK" > /etc/anivpn/initial-credentials
+printf '%s\n%s\n' "$ADMIN_USER" "$ADMIN_PASSWORD" | runuser -u anivpn -- /opt/anivpn/venv/bin/python -m app.bootstrap create
+printf 'Panel: https://%s:%s\nUsername: %s\nPassword: %s\nVPN PSK: %s\n' "$HOST" "$PORT" "$ADMIN_USER" "$ADMIN_PASSWORD" "$PSK" > /etc/anivpn/initial-credentials
+unset ADMIN_PASSWORD
 chmod 600 /etc/anivpn/initial-credentials
 
 printf '\n[4/6] Configuring FreeRADIUS, PPP, and IPsec...\n'
@@ -235,6 +246,15 @@ SECRET=$(awk '$1=="secret" && $2=="=" {print $3; exit}' "$R/clients.conf")
 cd /opt/anivpn
 runuser -u anivpn -- /opt/anivpn/venv/bin/python -c 'from app.db import connect; c=connect(); c.execute("SELECT 1 FROM vpn_users LIMIT 1"); c.close()'
 printf 'Existing database verified; preserving user and admin credentials.\n'
+cp -a "$SRC/app/." /opt/anivpn/app/
+cp -a "$SRC/web/." /opt/anivpn/web/
+cp -a "$SRC/deploy/." /opt/anivpn/deploy/
+cp -a "$SRC/requirements.txt" /opt/anivpn/requirements.txt
+find /opt/anivpn/app /opt/anivpn/web /opt/anivpn/deploy -type d -exec chmod 755 {} +
+find /opt/anivpn/app /opt/anivpn/web -type f -exec chmod 644 {} +
+/opt/anivpn/venv/bin/pip install --disable-pip-version-check -r /opt/anivpn/requirements.txt
+migrate_db
+
 # The bundled radiusclient in Ubuntu 24.04 ppp 2.4.9 supports at most 48 bytes.
 # A partially installed older release may have generated a 64-character secret.
 if (( ${#SECRET} > 48 )); then
@@ -438,6 +458,7 @@ fi
 rm -f /etc/nginx/sites-enabled/default
 cat > /etc/nginx/conf.d/anivpn.conf <<CONF
 limit_req_zone \$binary_remote_addr zone=ani_login:10m rate=5r/m;
+limit_req_zone \$binary_remote_addr zone=ani_customer:10m rate=30r/m;
 server {
  listen $PORT ssl;
  server_name $HOST;
@@ -448,6 +469,15 @@ server {
  location = /api/login {
   limit_req zone=ani_login burst=8 nodelay;
   limit_req_status 429;
+  proxy_pass http://127.0.0.1:8890;
+  proxy_set_header Host \$host;
+  proxy_set_header X-Forwarded-Proto https;
+  proxy_set_header X-Forwarded-For \$remote_addr;
+ }
+ location = /api/public/customer {
+  limit_req zone=ani_customer burst=15 nodelay;
+  limit_req_status 429;
+  access_log off;
   proxy_pass http://127.0.0.1:8890;
   proxy_set_header Host \$host;
   proxy_set_header X-Forwarded-Proto https;
@@ -470,4 +500,9 @@ for unit in anivpn-firewall.service anivpn-agent.service strongswan-starter.serv
   printf 'Starting %s...\n' "$unit"
   if ! systemctl start "$unit"; then show_service_error "$unit"; exit 1; fi
 done
+install_runtime
+if [[ -n "$SSL_EMAIL" ]]; then
+  if ssl_issue "$SSL_EMAIL"; then echo "Trusted SSL configured."
+  else echo "WARNING: SSL issuance failed. Existing HTTPS certificate remains active; run anivpn to retry." >&2; fi
+fi
 verify_installation

@@ -1,10 +1,35 @@
-import sys,getpass
-from .db import connect
-from .security import password_hash,make_password
+"""Bootstrap or reset the administrator. Credentials travel through stdin, not argv."""
+import sys, re, getpass
+from .db import connect, audit
+from .security import password_hash
+
+def validate(username,password):
+    if not re.fullmatch(r'[a-z0-9][a-z0-9._-]{2,47}',username):
+        raise SystemExit('Username must be 3–48 lowercase letters, digits, dot, underscore or hyphen.')
+    if not 12<=len(password)<=128 or any(ord(x)<32 for x in password):
+        raise SystemExit('Password must contain 12–128 printable characters.')
+
 if __name__=='__main__':
-    password=make_password()
+    mode=sys.argv[1] if len(sys.argv)>1 else 'create'
+    if mode=='reset':
+        username=input('New administrator username: ').strip()
+        password=getpass.getpass('New administrator password: ')
+        if password!=getpass.getpass('Confirm administrator password: '): raise SystemExit('Passwords do not match.')
+    elif mode in ('create','reset-stdin'):
+        username=sys.stdin.readline().rstrip('\n')
+        password=sys.stdin.readline().rstrip('\n')
+    else: raise SystemExit('Unknown bootstrap mode.')
+    validate(username,password)
     with connect() as c:
-        r=c.execute("INSERT INTO operators(username,password_hash,role,display_name) VALUES ('admin',%s,'admin','مدیر سیستم') ON CONFLICT(username) DO NOTHING RETURNING id",(password_hash(password),)).fetchone()
-        if not r: raise SystemExit('admin already exists')
-        c.execute("INSERT INTO plans(name,days,quota_bytes,price,max_conn,down_mbps,up_mbps) VALUES ('اقتصادی',30,53687091200,100000,1,20,10),('حرفه‌ای',30,214748364800,250000,2,50,25),('نامحدود',30,NULL,400000,3,0,0)")
-    print(password)
+        if mode=='create':
+            r=c.execute("INSERT INTO operators(username,password_hash,role,display_name) VALUES (%s,%s,'admin','Administrator') ON CONFLICT(username) DO NOTHING RETURNING id",(username,password_hash(password))).fetchone()
+            if not r: raise SystemExit('Administrator already exists.')
+        else:
+            rows=c.execute("SELECT id FROM operators WHERE role='admin' ORDER BY id FOR UPDATE").fetchall()
+            if len(rows)!=1: raise SystemExit('Expected exactly one administrator; contact your system administrator.')
+            uid=rows[0]['id']
+            if c.execute('SELECT id FROM operators WHERE username=%s AND id<>%s',(username,uid)).fetchone(): raise SystemExit('Username already exists.')
+            c.execute('UPDATE operators SET username=%s,password_hash=%s,active=true WHERE id=%s',(username,password_hash(password),uid))
+            c.execute("DELETE FROM login_sessions WHERE role='admin' AND principal_id=%s",(uid,))
+            audit(c,'console','administrator.reset',username)
+    if mode in ('reset','reset-stdin'): print('Administrator credentials updated. Existing web sessions revoked. Two-factor authentication is unchanged.')

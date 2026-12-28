@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS node_metrics (
  data jsonb NOT NULL DEFAULT '{}'::jsonb
 );
 CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, value text NOT NULL);
-INSERT INTO settings(key,value) VALUES ('brand','Ani VPN'),('node_name','Gateway 01'),('country','ایران') ON CONFLICT DO NOTHING;
+INSERT INTO settings(key,value) VALUES ('brand','Ani VPN'),('node_name','Gateway 01'),('country','Iran') ON CONFLICT DO NOTHING;
 -- FreeRADIUS read-only credentials. No cleartext VPN passwords.
 CREATE OR REPLACE VIEW radcheck AS
  SELECT id AS id, username, 'NT-Password'::text AS attribute, '0x'||nt_hash::text AS value, ':='::text AS op
