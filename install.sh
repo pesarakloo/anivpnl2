@@ -2,6 +2,7 @@
 # Installation is deliberately limited to a fresh, dedicated Ubuntu 24.04 host.
 set -Eeuo pipefail
 umask 077
+export LANG=C.UTF-8 LC_ALL=C.UTF-8
 cd "$(dirname "$(readlink -f "$0")")"
 [[ $EUID -eq 0 ]] || { echo "Run with sudo."; exit 1; }
 source /etc/os-release
@@ -31,6 +32,7 @@ done
 if ss -H -ltn | awk '{print $4}' | grep -qE ":$PORT$"; then echo "Panel port is already in use"; exit 1; fi
 trap 'echo "Installation stopped at line $LINENO. Inspect journal and /etc/anivpn; do not blindly rerun." >&2' ERR
 export DEBIAN_FRONTEND=noninteractive
+printf '\n[1/6] Installing system packages...\n'
 apt-get update
 apt-get install -y --no-install-recommends postgresql postgresql-client python3-venv python3-pip freeradius freeradius-postgresql freeradius-utils ppp xl2tpd strongswan-starter strongswan-charon libstrongswan-standard-plugins nginx curl openssl kmod iptables ipset iproute2 ca-certificates
 systemctl stop xl2tpd strongswan-starter freeradius nginx
@@ -38,6 +40,7 @@ modprobe ppp_generic
 modprobe l2tp_ppp
 modprobe xfrm_user
 [[ -c /dev/ppp ]] || { echo "PPP device unavailable: check VPS kernel/provider."; exit 1; }
+printf '\n[2/6] Installing the application and Python dependencies...\n'
 getent passwd anivpn >/dev/null || useradd --system --home /opt/anivpn --shell /usr/sbin/nologin anivpn
 install -d -m 755 /opt/anivpn
 cp -a app web deploy requirements.txt /opt/anivpn/
@@ -65,6 +68,7 @@ VPN_WAN=$WAN
 VPN_POOL=10.77.0.0/24
 ENV
 chmod 600 /etc/anivpn/gateway.env
+printf '\n[3/6] Configuring PostgreSQL and generating initial credentials...\n'
 systemctl enable --now postgresql
 runuser -u postgres -- psql -v ON_ERROR_STOP=1 <<SQL
 CREATE ROLE anivpn LOGIN PASSWORD '$DBPASS';
@@ -84,6 +88,7 @@ ADMINPASS=$(runuser -u anivpn -- /opt/anivpn/venv/bin/python -m app.bootstrap)
 printf 'Panel: https://%s:%s\nUsername: admin\nPassword: %s\nVPN PSK: %s\n' "$HOST" "$PORT" "$ADMINPASS" "$PSK" > /etc/anivpn/initial-credentials
 chmod 600 /etc/anivpn/initial-credentials
 
+printf '\n[4/6] Configuring FreeRADIUS, PPP, and IPsec...\n'
 # Local RADIUS server. The database role can only SELECT the authentication views.
 R=/etc/freeradius/3.0
 [[ -d $R/mods-config/sql/main/postgresql ]] || { echo "FreeRADIUS config layout differs; review manually."; exit 1; }
@@ -318,6 +323,7 @@ RandomizedDelaySec=15m
 [Install]
 WantedBy=timers.target
 CONF
+printf '\n[5/6] Configuring HTTPS, firewall, and system services...\n'
 # HTTPS: supply trusted certificate in production; default is self-signed for setup.
 if [[ -n "$CERT" ]]; then install -m 644 "$CERT" /etc/anivpn/panel.crt; install -m 600 "$KEY" /etc/anivpn/panel.key
 else
@@ -350,6 +356,7 @@ server {
  }
 }
 CONF
+printf '\n[6/6] Starting services and checking API health...\n'
 nginx -t
 systemctl daemon-reload
 systemctl enable --now anivpn-firewall anivpn-agent strongswan-starter xl2tpd anivpn-api anivpn-backup.timer nginx
@@ -357,5 +364,6 @@ for s in anivpn-firewall anivpn-agent strongswan-starter xl2tpd anivpn-api nginx
 curl --fail --silent --retry 8 --retry-connrefused http://127.0.0.1:8890/api/health || { echo 'API health failed'; exit 1; }
 echo
 echo 'Installation finished. Allow TCP panel port (preferably only your management IP), UDP 500/4500 and ESP at provider firewall. Do not expose UDP 1701 without IPsec.'
+printf 'Panel URL: https://%s:%s\nUsername: admin\n' "$HOST" "$PORT"
 echo 'Initial credentials: sudo cat /etc/anivpn/initial-credentials'
 echo 'Test with a real VPN client before selling subscriptions. Self-signed TLS is setup-only; replace with a trusted certificate.'
