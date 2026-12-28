@@ -2,7 +2,7 @@
 
 ## Initial installation
 
-Use the single installation command on the main README, on a dedicated Ubuntu 24.04 LTS host. Set the hostname, confirm the dedicated-server changes, choose a lowercase administrator username and enter a password of 12–128 characters (hidden during typing).
+Use the single installation command on the main README, on a dedicated Ubuntu 24.04 LTS host. Set the hostname, confirm the dedicated-server changes with yes (any letter case), choose a lowercase administrator username and enter a nonempty password (hidden during typing; a strong, unique password is recommended).
 
 If a hostname is provided, the installer offers to obtain a Let's Encrypt certificate. For issuance, DNS A/AAAA records must point at the correct server, and TCP 80 must be reachable by the certificate authority. If issuance fails, the panel retains its self-signed HTTPS certificate and reports the failure; retry via the console after DNS/firewall correction. No unencrypted admin login is served. At the end, the installer waits for the local API and prints panel URL, username, chosen password and shared IPsec key. Keep these details private.
 

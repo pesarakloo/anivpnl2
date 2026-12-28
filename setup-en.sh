@@ -74,7 +74,7 @@ if (( ! has_host && ! resume && ! update && ! finish )); then
 fi
 if (( ! has_confirmation && ! resume && ! update && ! finish )); then
   printf 'This installer is for a fresh, dedicated server only. It modifies VPN, database, and network settings.\n'
-  if ! read -r -p 'Have you taken a server snapshot and approved these changes? Type YES to continue: ' answer </dev/tty || [[ "$answer" != YES ]]; then
+  if ! read -r -p 'Have you taken a server snapshot and approved these changes? Type yes to continue: ' answer </dev/tty || [[ "${answer,,}" != yes ]]; then
     echo 'Installation cancelled.'
     exit 1
   fi

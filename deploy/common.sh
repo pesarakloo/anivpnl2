@@ -68,10 +68,10 @@ read_account(){
     echo "Invalid username. Use lowercase letters, digits, dot, underscore or hyphen."
   done
   while :; do
-    IFS= read -r -s -p 'Administrator password (12-128 characters): ' ADMIN_PASSWORD </dev/tty; echo
+    IFS= read -r -s -p 'Administrator password (choose a strong password): ' ADMIN_PASSWORD </dev/tty; echo
     IFS= read -r -s -p 'Confirm administrator password: ' ADMIN_CONFIRM </dev/tty; echo
-    if [[ "${#ADMIN_PASSWORD}" -ge 12 && "${#ADMIN_PASSWORD}" -le 128 && "$ADMIN_PASSWORD" == "$ADMIN_CONFIRM" && ! "$ADMIN_PASSWORD" =~ [[:cntrl:]] ]]; then break; fi
-    echo "Passwords do not match or are invalid."
+    if [[ -n "$ADMIN_PASSWORD" && "$ADMIN_PASSWORD" == "$ADMIN_CONFIRM" && ! "$ADMIN_PASSWORD" =~ [[:cntrl:]] ]]; then break; fi
+    echo "Passwords must match and must not be empty or contain control characters."
   done
   unset ADMIN_CONFIRM
 }

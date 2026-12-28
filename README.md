@@ -16,8 +16,8 @@ The interactive installer asks for the server hostname, your administrator usern
 
 ## Features
 
-- English (LTR) by default; Persian (RTL) and light/dark themes.
-- Live dashboard, connection history, usage, account expiry and device limits.
+- English (LTR) by default; Persian (RTL) with a bundled Persian-friendly font and light/dark themes.
+- Live dashboard, connection history, usage, editable total quota and exact account expiry, and device limits.
 - Private customer links with live remaining data, connected devices, account status and copyable L2TP/IPsec credentials.
 - Administrator-only login, two-factor authentication, audit logs, CSV export and bulk user management.
 - Automatic HTTPS issuance and renewal through Certbot; validated custom certificate paths.

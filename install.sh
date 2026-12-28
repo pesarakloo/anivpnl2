@@ -87,7 +87,7 @@ read_account
 if [[ -z "$CERT" && -z "$SSL_EMAIL" && "$HOST" == *.* && ! "$HOST" =~ ^[0-9.]+$ ]]; then
   printf 'Trusted HTTPS requires your domain to resolve here and inbound TCP 80 to be reachable.\n'
   read -r -p "Issue a free Let's Encrypt SSL certificate during installation? [y/N]: " want_ssl </dev/tty
-  if [[ "$want_ssl" == [yY] ]]; then read -r -p 'Certificate contact email: ' SSL_EMAIL </dev/tty; fi
+  if [[ "${want_ssl,,}" == y || "${want_ssl,,}" == yes ]]; then read -r -p 'Certificate contact email: ' SSL_EMAIL </dev/tty; fi
 fi
 printf '\n[1/6] Installing system packages...\n' 
 apt-get update

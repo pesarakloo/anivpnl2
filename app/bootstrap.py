@@ -1,13 +1,13 @@
 """Bootstrap or reset the administrator. Credentials travel through stdin, not argv."""
 import sys, re, getpass
 from .db import connect, audit
-from .security import password_hash
+from .security import password_hash, valid_admin_password
 
 def validate(username,password):
     if not re.fullmatch(r'[a-z0-9][a-z0-9._-]{2,47}',username):
         raise SystemExit('Username must be 3–48 lowercase letters, digits, dot, underscore or hyphen.')
-    if not 12<=len(password)<=128 or any(ord(x)<32 for x in password):
-        raise SystemExit('Password must contain 12–128 printable characters.')
+    if not valid_admin_password(password):
+        raise SystemExit('Password must not be empty or contain control characters.')
 
 if __name__=='__main__':
     mode=sys.argv[1] if len(sys.argv)>1 else 'create'

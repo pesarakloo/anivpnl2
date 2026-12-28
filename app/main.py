@@ -5,13 +5,13 @@ from typing import Literal
 from fastapi import FastAPI, Request, Response, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, AwareDatetime
 from .db import connect, audit
-from .security import password_hash, verify_password, nt_hash, make_password, token_hash, totp_secret, verify_totp
+from .security import valid_admin_password, password_hash, verify_password, nt_hash, make_password, token_hash, totp_secret, verify_totp
 from .portal import seal, unseal, new_link, valid_token
 from .tls_paths import validate_path
 
-app=FastAPI(title="Ani VPN API",version="2.0",docs_url=None,redoc_url=None,openapi_url=None)
+app=FastAPI(title="Ani VPN API",version="2.1",docs_url=None,redoc_url=None,openapi_url=None)
 WEB=Path(__file__).resolve().parents[1]/'web'
 GB=1024**3
 COOKIE='anivpn_session'
@@ -62,7 +62,7 @@ async def security_headers(request,call_next):
     if request.url.path.startswith('/api') or request.url.path=='/customer': response.headers['Cache-Control']='no-store'
     return response
 class Login(BaseModel):
-    username:str=Field(max_length=48); password:str=Field(max_length=128); kind:Literal['operator']='operator'; code:str=Field(default='',max_length=8)
+    username:str=Field(max_length=48); password:str; kind:Literal['operator']='operator'; code:str=Field(default='',max_length=8)
 @app.post('/api/login')
 def login(b:Login, request:Request,response:Response):
     if 'application/json' not in request.headers.get('content-type',''): error(415,'JSON required')
@@ -127,6 +127,9 @@ class UserPatch(BaseModel):
     down_mbps:int|None=Field(default=None,ge=0,le=10000); up_mbps:int|None=Field(default=None,ge=0,le=10000)
     bound_ip:str|None=Field(default=None,max_length=45); note:str|None=Field(default=None,max_length=2000)
     email:str|None=Field(default=None,max_length=254)
+    quota_gb:float|None=Field(default=None,ge=0.01,le=1000000,allow_inf_nan=False)
+    expires_at:AwareDatetime|None=None
+    duration_days:int|None=Field(default=None,ge=1,le=3650)
 @app.post('/api/users')
 def create_user(b:UserIn,a=A):
     require(a,'admin'); name=slug(b.username); pw=valid_password(b.password or make_password())
@@ -172,16 +175,41 @@ def patch_user(uid:int,b:UserPatch,a=A):
     with connect() as c:
         row=user_row(c,a,uid,True)
         updates={}
+        now=datetime.now(timezone.utc)
         for k,v in data.items():
-            if k=='password' and v:
-                pw=valid_password(v); updates.update(password_hash=password_hash(pw),nt_hash=nt_hash(pw),portal_password_cipher=seal(pw))
+            if k=='password':
+                if not v: continue
+                pw=valid_password(v)
+                updates.update(password_hash=password_hash(pw),nt_hash=nt_hash(pw),portal_password_cipher=seal(pw))
                 c.execute("DELETE FROM login_sessions WHERE role='customer' AND principal_id=%s",(uid,))
-            elif k=='password': continue
-            elif k=='bound_ip': updates[k]=limit_ip(v)
-            elif v is not None: updates[k]=v
+            elif k=='quota_gb':
+                # Total allowance, not remaining allowance. Existing usage is retained.
+                quota=None if v is None else round(v*GB)
+                if quota!=row['quota_bytes']: updates['quota_bytes']=quota
+            elif k=='expires_at':
+                if v is None:
+                    if row['activated_at'] is not None or row['expires_at'] is not None:
+                        error(422,'An activated account must have an expiration date.')
+                else:
+                    if v!=row['expires_at']: updates['expires_at']=v
+                    if row['activated_at'] is None:
+                        updates['activated_at']=now
+                        updates['start_mode']='immediate'
+            elif k=='duration_days':
+                if v is not None and row['activated_at'] is None and v!=row['duration_days']:
+                    updates[k]=v
+            elif k=='bound_ip':
+                ip=limit_ip(v)
+                if ip!=(str(row[k]) if row[k] else None): updates[k]=ip
+            elif v is not None and v!=row[k]: updates[k]=v
         if updates:
             c.execute('UPDATE vpn_users SET '+','.join(k+'=%s' for k in updates)+' WHERE id=%s',[*updates.values(),uid])
-            if any(k in updates for k in ('status','nt_hash','bound_ip','max_conn')): c.execute('UPDATE sessions SET disconnect_requested=true WHERE user_id=%s AND ended_at IS NULL',(uid,))
+            quota=updates.get('quota_bytes',row['quota_bytes'])
+            expiry=updates.get('expires_at',row['expires_at'])
+            blocked=(('quota_bytes' in updates and quota is not None and row['used_rx']+row['used_tx']>=quota)
+                or ('expires_at' in updates and expiry is not None and expiry<=now))
+            if blocked or any(k in updates for k in ('status','nt_hash','bound_ip','max_conn')):
+                c.execute('UPDATE sessions SET disconnect_requested=true WHERE user_id=%s AND ended_at IS NULL',(uid,))
             audit(c,actor(a),'user.update',row['username'])
     return {'ok':True}
 class Renew(BaseModel):
@@ -254,10 +282,11 @@ def export(a=A):
     for row in rows: w.writerow([safe(v) for v in row.values()])
     return StreamingResponse(iter(['\ufeff'+out.getvalue()]),media_type='text/csv; charset=utf-8',headers={'Content-Disposition':'attachment; filename=users.csv'})
 class PasswordChange(BaseModel):
-    current:str=Field(max_length=128); password:str=Field(max_length=128)
+    current:str; password:str
 @app.post('/api/password')
 def change_password(b:PasswordChange,request:Request,a=A):
-    pw=valid_password(b.password); table='operators'
+    if not valid_admin_password(b.password): error(422,'Password must not be empty or contain control characters.')
+    pw=b.password; table='operators'
     with connect() as c:
         u=c.execute(f'SELECT * FROM {table} WHERE id=%s FOR UPDATE',(a['id'],)).fetchone()
         if not verify_password(b.current,u['password_hash']): error(400,'Incorrect current password.')
@@ -266,7 +295,7 @@ def change_password(b:PasswordChange,request:Request,a=A):
         audit(c,actor(a),'password.change')
     return {'ok':True}
 class TOTPConfirm(BaseModel):
-    code:str=Field(max_length=8); password:str=Field(max_length=128)
+    code:str=Field(max_length=8); password:str
 @app.post('/api/2fa/setup')
 def setup_totp(a=A):
     require(a,'admin')

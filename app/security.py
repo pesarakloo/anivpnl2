@@ -1,5 +1,8 @@
 """Portal passwords use scrypt. NT hash is solely for MS-CHAPv2 compatibility."""
-import base64, hashlib, hmac, secrets, struct, time, re
+import base64, hashlib, hmac, secrets, struct, time, re, unicodedata
+def valid_admin_password(password):
+    """Admin passwords may be any nonempty length; control characters are not accepted."""
+    return isinstance(password,str) and bool(password) and not any(unicodedata.category(c)=="Cc" for c in password)
 def password_hash(password):
     salt=secrets.token_bytes(16)
     digest=hashlib.scrypt(password.encode(),salt=salt,n=2**14,r=8,p=1,dklen=32)

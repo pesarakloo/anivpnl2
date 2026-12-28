@@ -3,12 +3,20 @@ from pathlib import Path
 import sys, subprocess, ast, tempfile, os
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from app.security import nt_hash,password_hash,verify_password,verify_totp,totp_secret,make_password,token_hash
+from app.security import valid_admin_password,nt_hash,password_hash,verify_password,verify_totp,totp_secret,make_password,token_hash
 from app.portal import seal,unseal,new_link,valid_token
 from app.tls_paths import validate_path
 from cryptography.fernet import Fernet
 assert nt_hash('')=='31d6cfe0d16ae931b73c59d7e0c089c0'
 assert nt_hash('password')=='8846f7eaee8fb117ad06bdd830b7586c'
+assert valid_admin_password('x') and valid_admin_password('x'*400)
+assert not valid_admin_password('') and not valid_admin_password('a\n')
+assert verify_password('x'*400,password_hash('x'*400))
+for answer in ('yes','YES','Yes','yEs'):
+    subprocess.run(['bash','-c','[[ "${1,,}" == yes ]]','test',answer],check=True)
+for font in ('persian-regular.woff','persian-bold.woff'):
+    assert (ROOT/'web/fonts'/font).read_bytes()[:4]==b'wOFF'
+assert 'SIL OPEN FONT LICENSE' in (ROOT/'web/fonts/OFL.txt').read_text()
 p=make_password();h=password_hash(p)
 assert verify_password(p,h) and not verify_password(p+'!',h)
 assert verify_totp('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ','287082',59)
