@@ -104,7 +104,7 @@ python3 -m venv /opt/anivpn/venv
 /opt/anivpn/venv/bin/pip install --disable-pip-version-check -r /opt/anivpn/requirements.txt
 chmod -R a+rX /opt/anivpn/venv
 install -d -m 750 -o root -g anivpn /etc/anivpn
-DBPASS=$(openssl rand -hex 32); RADIUSPW=$(openssl rand -hex 32); SECRET=$(openssl rand -hex 32); PSK=$(openssl rand -hex 24)
+DBPASS=$(openssl rand -hex 32); RADIUSPW=$(openssl rand -hex 32); SECRET=$(openssl rand -hex 24); PSK=$(openssl rand -hex 24)
 cat > /etc/anivpn/app.env <<ENV
 DATABASE_URL=postgresql://anivpn:$DBPASS@127.0.0.1/anivpn
 VPN_HOST=$HOST
@@ -229,12 +229,21 @@ set -a; source /etc/anivpn/app.env; set +a
 HOST="${VPN_HOST:-}"; WAN="${VPN_WAN:-}"; PSK="${VPN_PSK:-}"
 PORT=$(awk '/^Panel: https:\/\// {n=split($2,a,":"); print a[n]; exit}' /etc/anivpn/initial-credentials)
 SECRET=$(awk '$1=="secret" && $2=="=" {print $3; exit}' "$R/clients.conf")
-[[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ && "$PORT" =~ ^[0-9]{2,5}$ && "$PORT" -ge 1024 && "$PORT" -le 65535 && "$WAN" =~ ^[a-zA-Z0-9_.:-]{1,15}$ && -d /sys/class/net/$WAN && "$PSK" =~ ^[0-9a-f]{48}$ && "$SECRET" =~ ^[0-9a-f]{64}$ && -n "${DATABASE_URL:-}" ]] || {
+[[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ && "$PORT" =~ ^[0-9]{2,5}$ && "$PORT" -ge 1024 && "$PORT" -le 65535 && "$WAN" =~ ^[a-zA-Z0-9_.:-]{1,15}$ && -d /sys/class/net/$WAN && "$PSK" =~ ^[0-9a-f]{48}$ && "$SECRET" =~ ^[0-9a-f]{48}([0-9a-f]{16})?$ && -n "${DATABASE_URL:-}" ]] || {
   echo "Existing configuration could not be validated. No credentials were changed." >&2; exit 1;
 }
 cd /opt/anivpn
 runuser -u anivpn -- /opt/anivpn/venv/bin/python -c 'from app.db import connect; c=connect(); c.execute("SELECT 1 FROM vpn_users LIMIT 1"); c.close()'
-printf 'Existing database verified; continuing without changing credentials.\n'
+printf 'Existing database verified; preserving user and admin credentials.\n'
+# The bundled radiusclient in Ubuntu 24.04 ppp 2.4.9 supports at most 48 bytes.
+# A partially installed older release may have generated a 64-character secret.
+if (( ${#SECRET} > 48 )); then
+  cp -a "$R/clients.conf" /etc/anivpn/radius-clients-before-ppp-fix.conf
+  SECRET=${SECRET:0:48}
+  sed -i -E "s/^([[:space:]]*secret[[:space:]]*=[[:space:]]*)[0-9a-f]{64}$/\1$SECRET/" "$R/clients.conf"
+  [[ $(awk '$1=="secret" && $2=="=" {print $3; exit}' "$R/clients.conf") == "$SECRET" ]]
+  printf 'Adjusted loopback RADIUS client secret for PPP compatibility.\n'
+fi
 fi
 # The dedicated server uses MS-CHAPv2, not EAP. Stock EAP requires a virtual
 # server with Auth-Type EAP; leaving its enabled symlink causes instantiation to fail.
@@ -250,7 +259,8 @@ elif [[ -e "$R/mods-enabled/eap" ]]; then
 fi
 printf 'Checking FreeRADIUS configuration (MS-CHAPv2 only)...\n'
 freeradius -XC
-systemctl enable --now freeradius
+systemctl enable freeradius
+systemctl restart freeradius
 
 # PPP Radius plugin shipped by Ubuntu ppp.
 RC=/etc/anivpn/radiusclient
@@ -329,7 +339,6 @@ ms-dns 1.1.1.1
 ms-dns 9.9.9.9
 lcp-echo-interval 20
 lcp-echo-failure 3
-lock
 plugin radius.so
 radius-config-file /etc/anivpn/radiusclient/radiusclient.conf
 CONF
