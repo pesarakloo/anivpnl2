@@ -109,6 +109,24 @@ curl -fsSL https://raw.githubusercontent.com/pesarakloo/anivpnl2/main/install.sh
 
 این حالت فقط زمانی اجرا می‌شود که فایل‌های مرحله قبلی، پیکربندی اختصاصی Ani VPN و پایگاه داده موجود باشند. ماژول پیش‌فرض EAP که در این پیکربندی استفاده نمی‌شود به خارج از mods-enabled منتقل و سپس FreeRADIUS بررسی می‌شود. در صورت خطای دیگری، آخرین خطوط خروجی را برای عیب‌یابی بررسی کنید. اگر نصب از قبل کامل شده یا سرویس‌های پنل فعال‌اند، حالت ادامه نصب متوقف می‌شود.
 
+### رفع مشکل xl2tpd در مرحله آخر نصب
+
+اگر همه سرویس‌ها فعال‌اند اما `xl2tpd` غیرفعال است، سرویس را مستقیماً شروع کنید:
+
+```bash
+sudo systemctl start xl2tpd.service
+sudo systemctl is-active xl2tpd.service
+curl -fsS http://127.0.0.1:8890/api/health
+```
+
+برای تأیید نهایی یک نصب تکمیل‌شده (بدون بازنویسی تنظیمات یا رمزها):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/pesarakloo/anivpnl2/main/install.sh -o /root/anivpn-finish.sh && sudo bash /root/anivpn-finish.sh --finish
+```
+
+`--finish` فقط سرویس‌ها و API را بررسی می‌کند؛ اگر سرویس خطایی داشته باشد نام و گزارش آن را نمایش می‌دهد. اتصال VPN از یک کلاینت واقعی باید جداگانه تست شود.
+
 ## بررسی وضعیت و خطا
 ```bash
 sudo systemctl status anivpn-api anivpn-agent anivpn-firewall freeradius xl2tpd strongswan-starter postgresql nginx --no-pager

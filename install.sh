@@ -7,7 +7,7 @@ cd "$(dirname "$(readlink -f "$0")")"
 [[ $EUID -eq 0 ]] || { echo "Run with sudo."; exit 1; }
 source /etc/os-release
 [[ $ID == ubuntu && $VERSION_ID == 24.04 ]] || { echo "Ubuntu 24.04 required."; exit 1; }
-HOST=""; PORT=8443; WAN=""; CERT=""; KEY=""; LEGACY=0; CONFIRM=0; RESUME=0; PORT_SET=0
+HOST=""; PORT=8443; WAN=""; CERT=""; KEY=""; LEGACY=0; CONFIRM=0; RESUME=0; PORT_SET=0; FINISH=0
 while (($#)); do
  case "$1" in
   --host) HOST="$2"; shift 2;;
@@ -18,11 +18,60 @@ while (($#)); do
   --legacy-dh2) LEGACY=1; shift;;
   --fresh-server) CONFIRM=1; shift;;
   --resume) RESUME=1; shift;;
+  --finish) FINISH=1; shift;;
   *) echo "Unknown option: $1"; exit 1;;
  esac
 done
 trap 'echo "Installation stopped at line $LINENO. Inspect journal and /etc/anivpn; do not blindly rerun." >&2' ERR
 export DEBIAN_FRONTEND=noninteractive
+# Explicitly check each daemon; a SysV-generated xl2tpd unit may be enabled
+# without being started by a multi-unit "enable --now" operation.
+SERVICES=(anivpn-firewall.service anivpn-agent.service strongswan-starter.service xl2tpd.service anivpn-api.service nginx.service freeradius.service postgresql.service)
+show_service_error() {
+  local unit="$1"
+  printf '\nERROR: %s is not active.\n' "$unit" >&2
+  systemctl status "$unit" --no-pager -l >&2 || true
+  journalctl -u "$unit" -b -n 25 --no-pager >&2 || true
+}
+verify_installation() {
+  local unit deadline panel
+  local missing=()
+  deadline=$((SECONDS + 30))
+  while :; do
+    missing=()
+    for unit in "${SERVICES[@]}"; do
+      if ! systemctl is-active --quiet "$unit"; then missing+=("$unit"); fi
+    done
+    if (( ${#missing[@]} == 0 )); then break; fi
+    if (( SECONDS >= deadline )); then
+      for unit in "${missing[@]}"; do show_service_error "$unit"; done
+      echo "Fix the reported service and run install.sh --finish. Do not reinstall." >&2
+      return 1
+    fi
+    sleep 2
+  done
+  for unit in "${SERVICES[@]}"; do printf '  [OK] %s\n' "$unit"; done
+  if ! curl --fail --silent --show-error --retry 8 --retry-connrefused --connect-timeout 3 --max-time 10 http://127.0.0.1:8890/api/health; then
+    echo "API health check failed. Inspect anivpn-api.service logs." >&2
+    journalctl -u anivpn-api.service -b -n 25 --no-pager >&2 || true
+    return 1
+  fi
+  touch /etc/anivpn/installation-complete; chmod 600 /etc/anivpn/installation-complete
+  panel=$(awk '/^Panel: https:\/\// {print $2; exit}' /etc/anivpn/initial-credentials)
+  printf '\nInstallation finished successfully.\nPanel URL: %s\nUsername: admin\n' "$panel"
+  echo 'Initial credentials: sudo cat /etc/anivpn/initial-credentials'
+  echo 'Allow TCP panel port (preferably only your management IP), UDP 500/4500 and ESP at provider firewall. Do not expose UDP 1701 without IPsec.'
+  echo 'Test with a real VPN client before selling subscriptions. Self-signed TLS is setup-only; replace with a trusted certificate.'
+}
+if (( FINISH )); then
+  [[ "$RESUME" == 0 && "$CONFIRM" == 0 && "$PORT_SET" == 0 && -z "$HOST" && -z "$WAN" && -z "$CERT" && -z "$KEY" && "$LEGACY" == 0 ]] || { echo "Use --finish by itself." >&2; exit 1; }
+  [[ -f /etc/anivpn/initial-credentials && ! -L /etc/anivpn/initial-credentials && "$(stat -c '%u' /etc/anivpn/initial-credentials)" == 0 && -f /etc/systemd/system/anivpn-api.service ]] || {
+    echo "No supported Ani VPN installation found." >&2; exit 1;
+  }
+  printf 'Verifying existing installation without changing configuration...\n'
+  verify_installation
+  exit 0
+fi
 if (( ! RESUME )); then
 [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ && "$PORT" =~ ^[0-9]{2,5}$ && "$PORT" -ge 1024 && "$PORT" -le 65535 ]] || { echo "Usage: sudo bash install.sh --host VPN_IP_OR_DNS --fresh-server [--port 8443]"; exit 1; }
 [[ "$CONFIRM" == 1 ]] || { echo "Confirm dedicated fresh host with --fresh-server (VPN/firewall settings will be modified)."; exit 1; }
@@ -405,12 +454,10 @@ CONF
 printf '\n[6/6] Starting services and checking API health...\n'
 nginx -t
 systemctl daemon-reload
-systemctl enable --now anivpn-firewall anivpn-agent strongswan-starter xl2tpd anivpn-api anivpn-backup.timer nginx
-for s in anivpn-firewall anivpn-agent strongswan-starter xl2tpd anivpn-api nginx freeradius postgresql; do systemctl is-active --quiet "$s"; done
-curl --fail --silent --retry 8 --retry-connrefused http://127.0.0.1:8890/api/health || { echo 'API health failed'; exit 1; }
-touch /etc/anivpn/installation-complete; chmod 600 /etc/anivpn/installation-complete
-echo
-echo 'Installation finished. Allow TCP panel port (preferably only your management IP), UDP 500/4500 and ESP at provider firewall. Do not expose UDP 1701 without IPsec.'
-printf 'Panel URL: https://%s:%s\nUsername: admin\n' "$HOST" "$PORT"
-echo 'Initial credentials: sudo cat /etc/anivpn/initial-credentials'
-echo 'Test with a real VPN client before selling subscriptions. Self-signed TLS is setup-only; replace with a trusted certificate.'
+# Enable on boot first, then explicitly start every unit (including SysV xl2tpd).
+systemctl enable anivpn-firewall.service anivpn-agent.service strongswan-starter.service xl2tpd.service anivpn-api.service anivpn-backup.timer nginx.service
+for unit in anivpn-firewall.service anivpn-agent.service strongswan-starter.service xl2tpd.service anivpn-api.service anivpn-backup.timer nginx.service; do
+  printf 'Starting %s...\n' "$unit"
+  if ! systemctl start "$unit"; then show_service_error "$unit"; exit 1; fi
+done
+verify_installation
