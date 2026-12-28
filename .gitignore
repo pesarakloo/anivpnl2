@@ -1,0 +1,22 @@
+# Runtime secrets, Python caches, generated files and local build artifacts
+.env
+.env.*
+*.env
+*.key
+*.pem
+*.crt
+*.dump
+*.sql.gz
+*.secret
+initial-credentials
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+node_modules/
+dist/
+*.zip
+Ani-VPN-Preview.html
+Ani-VPN-Preview.png
+mobile-preview.png
