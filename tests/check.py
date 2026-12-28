@@ -11,6 +11,10 @@ assert verify_password(p,h) and not verify_password(p+'!',h)
 assert verify_totp('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ','287082',59)
 assert not verify_totp(totp_secret(),'invalid')
 for py in list((ROOT/'app').glob('*.py'))+list((ROOT/'tests').glob('*.py')):ast.parse(py.read_text())
-for shell in [ROOT/'install.sh',*(ROOT/'deploy').glob('*.sh')]:subprocess.run(['bash','-n',str(shell)],check=True)
+for shell in [ROOT/'install.sh', ROOT/'repair-ppp.sh', *(ROOT/'deploy').glob('*.sh')]:subprocess.run(['bash','-n',str(shell)],check=True)
+installer=(ROOT/'install.sh').read_text()
+assert '\nrequire chap = no\n' in installer and '\nrequire chap = yes\n' not in installer
+assert '\nrequire authentication = yes\n' in installer and '\nrequire-mschap-v2\n' in installer
+assert '\nlock\n' not in installer
 subprocess.run(['node','--check',str(ROOT/'web/app.js')],check=True)
 print('PASS: NT hash test vectors, scrypt verification, TOTP test vector, Python/JS/Bash syntax')

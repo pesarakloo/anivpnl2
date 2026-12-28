@@ -316,7 +316,8 @@ port = 1701
 ip range = 10.77.0.10-10.77.0.250
 local ip = 10.77.0.1
 require authentication = yes
-require chap = yes
+; Do not pass require-chap (MD5) to pppd. PPP requires MS-CHAPv2 below.
+require chap = no
 refuse pap = yes
 name = AniVPN
 pppoptfile = /etc/ppp/options.anivpn
